@@ -6,46 +6,37 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: Install yt-dlp
-        run: |
-          set -euo pipefail
-          python3 -m pip install --quiet --disable-pip-version-check yt-dlp
-          yt-dlp --version
-
-      - name: Attempt 1 - default extractor
+      - name: HEAD the source URL
+        env:
+          SOURCE_URL: ${{ secrets.SOURCE_URL }}
         run: |
           set -uo pipefail
-          URL="https://youtu.be/YIZZcfXYLN4"
+          if [ -z "${SOURCE_URL:-}" ]; then echo "::error::SOURCE_URL secret is empty"; exit 1; fi
+          echo "url_length=${#SOURCE_URL}"
+          curl -sIL --connect-timeout 30 --max-time 120 \
+            -w "head_final_status=%{http_code}\nhead_final_url=%{url_effective}\n" \
+            -o /tmp/head.txt "$SOURCE_URL"
+          echo "head_rc=$?"
+          head -40 /tmp/head.txt
+
+      - name: Download only the first 50 MB
+        env:
+          SOURCE_URL: ${{ secrets.SOURCE_URL }}
+        run: |
+          set -uo pipefail
           START=$(date +%s)
-          yt-dlp --no-playlist --no-part -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" \
-            --merge-output-format mp4 -o /tmp/source.mp4 "$URL" 2>&1 | tail -40
-          echo "attempt1_rc=${PIPESTATUS[0]}"
-          echo "attempt1_seconds=$(( $(date +%s) - START ))"
-          ls -l /tmp/source.mp4 || true
-
-      - name: Attempt 2 - android client
-        if: hashFiles('/tmp/source.mp4') == ''
-        run: |
-          set -uo pipefail
-          URL="https://youtu.be/YIZZcfXYLN4"
-          rm -f /tmp/source.mp4
-          yt-dlp --no-playlist --no-part --extractor-args "youtube:player_client=android,web_safari" \
-            -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 \
-            -o /tmp/source.mp4 "$URL" 2>&1 | tail -40
-          echo "attempt2_rc=${PIPESTATUS[0]}"
-          ls -l /tmp/source.mp4 || true
-
-      - name: Report
-        if: always()
-        run: |
-          set -uo pipefail
-          if [ -s /tmp/source.mp4 ]; then
-            echo "RESULT: download OK"
-            ffprobe -v error -show_entries format=duration,size,bit_rate -of default=nw=1 /tmp/source.mp4
-            du -h /tmp/source.mp4
-          else
-            echo "RESULT: download FAILED"
-            exit 1
-          fi
+          curl -L --fail --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 600 \
+            --max-filesize 60000000 -r 0-52428799 \
+            -o /tmp/first50.bin \
+            -w "http_status=%{http_code}\nbytes=%{size_download}\nspeed_bytes_per_sec=%{speed_download}\n" \
+            "$SOURCE_URL"
+          RC=$?
+          echo "curl_rc=$RC"
+          echo "seconds=$(( $(date +%s) - START ))"
+          ls -l /tmp/first50.bin || true
+          SIZE=$(stat -c %s /tmp/first50.bin 2>/dev/null || echo 0)
+          echo "file_bytes=$SIZE"
+          if [ "$SIZE" -lt 40000000 ]; then echo "::error::got less than 40 MB"; exit 1; fi
+          echo "RESULT: partial download OK"
