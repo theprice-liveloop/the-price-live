@@ -36,6 +36,7 @@ jobs:
       - name: Fetch source video
         run: |
           set -euo pipefail
+          EXPECTED_BYTES=726201330
           case "$SOURCE_URL" in
             *youtube.com*|*youtu.be*)
               echo "source looks like YouTube, using yt-dlp"
@@ -44,12 +45,17 @@ jobs:
                 --merge-output-format mp4 -o /tmp/source.mp4 "$SOURCE_URL"
               ;;
             *)
-              echo "source is a direct URL, using curl"
+              echo "source is a direct URL, using curl -L (follows redirects to the signed URL)"
               curl -fL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
-                --max-time 1800 -o /tmp/source.mp4 "$SOURCE_URL"
+                --max-time 3600 -o /tmp/source.mp4 "$SOURCE_URL"
               ;;
           esac
-          ls -l /tmp/source.mp4
+          SIZE=$(stat -c %s /tmp/source.mp4)
+          echo "downloaded bytes: $SIZE (expected $EXPECTED_BYTES)"
+          if [ "$SIZE" -ne "$EXPECTED_BYTES" ]; then
+            echo "::error::size mismatch, refusing to stream: got $SIZE expected $EXPECTED_BYTES"
+            exit 1
+          fi
           ffprobe -v error -show_entries format=duration,size,bit_rate -of default=nw=1 /tmp/source.mp4
 
       - name: Stream loop to YouTube
