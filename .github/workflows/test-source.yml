@@ -1,0 +1,51 @@
+name: test-source
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install yt-dlp
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check yt-dlp
+          yt-dlp --version
+
+      - name: Attempt 1 - default extractor
+        run: |
+          set -uo pipefail
+          URL="https://youtu.be/YIZZcfXYLN4"
+          START=$(date +%s)
+          yt-dlp --no-playlist --no-part -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" \
+            --merge-output-format mp4 -o /tmp/source.mp4 "$URL" 2>&1 | tail -40
+          echo "attempt1_rc=${PIPESTATUS[0]}"
+          echo "attempt1_seconds=$(( $(date +%s) - START ))"
+          ls -l /tmp/source.mp4 || true
+
+      - name: Attempt 2 - android client
+        if: hashFiles('/tmp/source.mp4') == ''
+        run: |
+          set -uo pipefail
+          URL="https://youtu.be/YIZZcfXYLN4"
+          rm -f /tmp/source.mp4
+          yt-dlp --no-playlist --no-part --extractor-args "youtube:player_client=android,web_safari" \
+            -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 \
+            -o /tmp/source.mp4 "$URL" 2>&1 | tail -40
+          echo "attempt2_rc=${PIPESTATUS[0]}"
+          ls -l /tmp/source.mp4 || true
+
+      - name: Report
+        if: always()
+        run: |
+          set -uo pipefail
+          if [ -s /tmp/source.mp4 ]; then
+            echo "RESULT: download OK"
+            ffprobe -v error -show_entries format=duration,size,bit_rate -of default=nw=1 /tmp/source.mp4
+            du -h /tmp/source.mp4
+          else
+            echo "RESULT: download FAILED"
+            exit 1
+          fi
