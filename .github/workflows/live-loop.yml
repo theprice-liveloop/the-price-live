@@ -20,6 +20,13 @@ jobs:
       YOUTUBE_STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
       SOURCE_URL: ${{ secrets.SOURCE_URL }}
     steps:
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
+
       - name: Check secrets and work out duration
         run: |
           set -euo pipefail
